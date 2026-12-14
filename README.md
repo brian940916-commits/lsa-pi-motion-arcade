@@ -63,7 +63,7 @@ flowchart LR
 
 ## 硬體與環境需求（零額外採購）
 
-* **伺服器**：Raspberry Pi 3 Model B（Debian 13 `aarch64`、Python 3.11+、Tailscale）
+* **伺服器**：Raspberry Pi 3 Model B（Debian 13 `aarch64`、Docker + Docker Compose、Tailscale）
 * **玩家端**：任意筆電（含內建鏡頭或外接 USB 鏡頭）＋ 現代瀏覽器（Chrome / Edge）
 * **無需外接螢幕、無需任何 GPIO 電子零件**
 
@@ -75,8 +75,8 @@ flowchart LR
 
 ```bash
 # 複製專案
-git clone https://github.com/<your-username>/<repo-name>.git
-cd <repo-name>
+git clone https://github.com/brian940916-commits/lsa-pi-motion-arcade.git
+cd lsa-pi-motion-arcade
 
 # 建立虛擬環境並安裝後端套件
 python -m venv .venv
@@ -94,21 +94,28 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
 啟動後打開瀏覽器前往 `http://localhost:8000` 即可測試（`localhost` 為瀏覽器信任來源，可直接開啟攝影機）。
 
-### 2. 部署到 Raspberry Pi 3B 並透過 Tailscale 開放 HTTPS
+### 2. 部署到 Raspberry Pi 3B（Docker Compose + Nginx + Tailscale HTTPS）
+
+**正式部署方式（Docker Compose 多容器：`nginx:alpine` + `FastAPI`，實作完成後啟用）**：
 
 ```bash
-# 於樹莓派專案目錄下建立虛擬環境與安裝套件
+# 於樹莓派啟動 Nginx（監聽本機 127.0.0.1:8000）與 FastAPI 容器
+docker compose up -d --build
+```
+
+**目前 PoC 階段直接啟動方式（免 Docker 快速測試）**：
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --index-url https://pypi.org/simple -r backend/requirements.txt
-
-# 啟動後端（僅監聽本機回環介面，安全交給 Tailscale 代理）
 uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-確認 Tailscale 後台已啟用 **MagicDNS** 與 **HTTPS Certificates** 後，於樹莓派執行：
+接著確認 Tailscale 後台已啟用 **MagicDNS** 與 **HTTPS Certificates**，於樹莓派執行：
 
 ```bash
+# 由 Tailscale 自動配發 HTTPS/WSS 憑證並反向代理至本機 Nginx (8000)
 tailscale serve --bg 8000
 ```
 
