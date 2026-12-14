@@ -63,19 +63,19 @@ flowchart LR
         HTTPS["tailscale serve (自動 HTTPS/WSS + ACL 權限隔離)"]
     end
 
-    subgraph PI["Raspberry Pi 3B (3group-pi / Debian 13)"]
-        API["FastAPI + Uvicorn (WebSocket 房間同步 / 靜態檔)"]
-        DB["SQLite (排行榜 / 勝場紀錄)"]
-        MON["Linux 邊緣監控 (/api/sysinfo: 溫度 / RAM / 延遲)"]
-        SYS["systemd 服務管理 (開機自啟 / 故障 1 秒自癒)"]
+    subgraph PI["Raspberry Pi 3B (3group-pi / Debian 13 — Docker Compose)"]
+        NGINX["Nginx 容器 (nginx:alpine / 靜態檔 + Gzip + 反向代理 + Rate Limit)"]
+        API["FastAPI 容器 (python:3.13-slim / WebSocket + API / restart: always)"]
+        DB["SQLite Volume (排行榜 / 勝場紀錄)"]
+        MON["Linux 邊緣監控 (/api/health: 溫度 / RAM / 延遲)"]
     end
 
     THREE1 <-->|"WSS 輕量動作 JSON & 臉部貼圖"| HTTPS
     THREE2 <-->|"WSS 輕量動作 JSON & 臉部貼圖"| HTTPS
-    HTTPS <-->|"反向代理至 localhost:8000"| API
+    HTTPS <-->|"反向代理至本機 Nginx"| NGINX
+    NGINX <-->|"Docker 內網 /api & /ws 轉發"| API
     API <--> DB
     API --> MON
-    SYS -.->|"守護行程 & journalctl"| API
 ```
 
 ---
@@ -104,7 +104,10 @@ flowchart LR
 ## 6. Linux 課程高分必備亮點（取代 GPIO 的系統深度）
 
 1. **Zero-Trust 零開埠網路架構**：在無實體線、無公網 IP、受限防火牆環境下，利用 `tailscale serve` 一鍵配發合法 HTTPS 憑證（滿足瀏覽器開鏡頭強制 HTTPS 限制），並撰寫 **Tailscale ACLs** 隔離玩家（僅 443）與管理員（22 SSH + 監控後台）。
-2. **`systemd` 服務化與現場故障自癒**：撰寫 `pi-arcade.service` 達成開機自啟與崩潰自動重啟（`Restart=always`），Demo 時現場執行 `kill -9` 展示 1 秒自動復原＋前端 WebSocket 自動重連。
+2. **輕量 Docker Compose 多容器編排（Nginx + FastAPI）與故障自癒**：
+   * **`nginx:alpine` 容器（約 5–10 MB RAM）**：作為統一入口，負責前端靜態檔動靜分離與 Gzip 壓縮、`/api` 與 `/ws`（WebSocket Upgrade）反向代理、Rate Limiting 限流與上傳大小限制，以及集中存取日誌。
+   * **`python:3.13-slim` FastAPI 容器**：不對主機直接開 Port（僅透過 Docker 內網與 Nginx 溝通），設定 `restart: always`、`mem_limit: 256m`（針對 904MB Pi 3B 做硬性記憶體隔離）、SQLite 資料持久化 Volume，以及唯讀掛載 `/sys/class/thermal` 供 ARM 溫度監控。
+   * **現場自癒 Demo**：執行 `docker kill` 殺掉 FastAPI 容器時，Nginx 入口仍維持在線，FastAPI 自動重啟並搭配前端 WebSocket 自動重連；同時確保 5 位組員開發環境完全一致。
 3. **ARM 邊緣裝置即時監控後台**：由後端直接讀取 `/proc`、`vcgencmd` 與連線表，在網頁即時呈現 Pi 3B 溫度、降頻狀態（`throttled`）、RAM 使用率、線上人數與每位玩家延遲（Direct vs. DERP Relay），搭配壓測腳本證明 1GB Pi 3B 的承載力。
 4. **真實系統除錯紀錄**：將本次實機排查 Pi 3B Wi-Fi 省電休眠與行動熱點斷線的 `dmesg` / `journalctl` / `iw` / `tailscale netcheck` 過程完整寫進報告。
 
@@ -137,8 +140,10 @@ pi-motion-arcade/
 │       ├── pose_tracker.js  # 共用 MediaPipe.js + 3秒校準 + 速度判定 + 感應燈號
 │       ├── boxing_3d.js     # Three.js 拳擊場景、臉部貼圖與動畫
 │       └── dino_3d.js       # Three.js 恐龍賽道、寬容碰撞箱與多人同步
+├── Dockerfile               # 輕量 python:3.13-slim 後端映像檔
+├── docker-compose.yml       # 多容器編排（nginx:alpine + FastAPI / restart: always / mem_limit / SQLite volume）
 ├── deploy/
-│   ├── pi-arcade.service    # systemd 服務設定檔
+│   ├── nginx.conf           # Nginx 動靜分離、Gzip、WebSocket 反向代理與限流設定
 │   └── stress_test.py       # WebSocket 模擬多人壓測腳本
 └── README.md                # 完整文件（對標 NCNU-OpenSource 格式）
 ```
@@ -149,7 +154,7 @@ pi-motion-arcade/
 
 | 角色 | 負責範圍 |
 | :--- | :--- |
-| **成員 1（Linux 系統 & 網路組）** | Pi 3B 網路穩定化排錯、`tailscale serve` HTTPS + ACL、`systemd` 服務化、系統監控 API、壓測腳本與除錯報告 |
+| **成員 1（Linux 系統 & 網路組）** | Pi 3B 網路穩定化排錯、`tailscale serve` HTTPS + ACL、Docker Compose 多容器編排（`nginx:alpine` 動靜分離/反向代理/限流 + FastAPI 自癒 Demo）、系統監控 API、壓測腳本與除錯報告 |
 | **成員 2（後端 & 資料庫組）** | FastAPI + WebSocket 雙遊戲房間引擎（血量/防禦判定、Seed 同步、臉部貼圖轉發）、SQLite 排行榜 API |
 | **成員 3（共用 AI 體感組）** | `pose_tracker.js`（前端下拉選單切換內建／外接 USB 鏡頭、MediaPipe Pose、3 秒基準校準、拳擊 4 動作 Z 軸與速度判定、恐龍瞬時起跳速度、感應除錯條） |
 | **成員 4（Wii 3D 拳擊前端組）** | Three.js 第一人稱拳擊場景、幾何 Mii 對手與雙拳動畫、開局手繪臉部小畫板與 3D 貼圖套用 |

@@ -27,7 +27,7 @@ Raspberry Pi 3B 僅有 **904 MB RAM**，直接在本機跑 AI 姿態辨識與 3D
 * **樹莓派 3B 端（獨立常駐伺服器）**：
   * **中立權威主機**：統一處理房間同步、血量／勝負裁判、恐龍 Seed 派發與 `SQLite` 排行榜持久化，不依賴任何一位玩家的筆電開機。
   * **Zero-Trust 零開埠安全連線**：透過 `tailscale serve` 自動配發合法 HTTPS / WSS 憑證（滿足瀏覽器 `getUserMedia` 開啟鏡頭的強制 HTTPS 限制），並以 Tailscale ACL 隔離玩家（僅 443）與管理員（SSH 22）。
-  * **`systemd` 服務化與故障自癒**：設定開機自啟與崩潰 1 秒自動重啟，搭配前端 WebSocket 自動重連。
+  * **Docker Compose 多容器編排（Nginx + FastAPI）與故障自癒**：以極輕量 `nginx:alpine` 負責前端動靜分離、Gzip 壓縮、WebSocket 反向代理與限流；後端 `python:3.13-slim` 容器僅走 Docker 內網，並透過 `restart: always` 與 `mem_limit: 256m` 達成資源隔離與崩潰自動重啟。
   * **ARM 邊緣即時監控**：後端直接讀取 `/sys`、`/proc` 與 `vcgencmd`，於網頁即時顯示樹莓派溫度、RAM 使用率與連線狀態（實測高頻運作下僅約 47°C、RAM ~225 MB）。
 
 ```mermaid
@@ -44,19 +44,19 @@ flowchart LR
         HTTPS["tailscale serve (自動 HTTPS/WSS + ACL)"]
     end
 
-    subgraph PI["Raspberry Pi 3B (Debian 13)"]
-        API["FastAPI + Uvicorn (WebSocket / 靜態檔)"]
-        DB["SQLite (排行榜 / 戰績)"]
+    subgraph PI["Raspberry Pi 3B (Debian 13 — Docker Compose)"]
+        NGINX["Nginx 容器 (nginx:alpine / 動靜分離 / 反向代理 / 限流)"]
+        API["FastAPI 容器 (python:3.13-slim / WebSocket / restart: always)"]
+        DB["SQLite Volume (排行榜 / 戰績)"]
         MON["Linux ARM 監控 (/api/health)"]
-        SYS["systemd (開機自啟 / 故障 1 秒自癒)"]
     end
 
     THREE1 <-->|"WSS 動作事件 & 貼圖"| HTTPS
     THREE2 <-->|"WSS 動作事件 & 貼圖"| HTTPS
-    HTTPS <-->|"反向代理 localhost:8000"| API
+    HTTPS <-->|"反向代理至本機 Nginx"| NGINX
+    NGINX <-->|"Docker 內網 /api & /ws"| API
     API <--> DB
     API --> MON
-    SYS -.-> API
 ```
 
 ---
@@ -140,7 +140,9 @@ tailscale serve --bg 8000
 │       ├── pose_tracker.js  # 共用 MediaPipe 體感追蹤、3 秒校準與 7 動作判定
 │       ├── boxing_3d.js     # （開發中）Three.js 拳擊場景與貼圖
 │       └── dino_3d.js       # （開發中）Three.js 恐龍賽道與碰撞判定
-├── deploy/                  # （規劃中）systemd 服務檔與 WebSocket 壓測腳本
+├── Dockerfile               # （規劃中）輕量 python:3.13-slim 後端映像檔
+├── docker-compose.yml       # （規劃中）Nginx + FastAPI 多容器編排與 SQLite Volume
+├── deploy/                  # （規劃中）nginx.conf 反向代理設定與 WebSocket 壓測腳本
 ├── ARCHITECTURE.md          # 完整架構設計、差異化分析與通訊協定規格
 └── README.md                # 本說明文件
 ```
@@ -151,7 +153,7 @@ tailscale serve --bg 8000
 
 | 角色 | 負責範圍 |
 | :--- | :--- |
-| **成員 1（Linux 系統 & 網路）** | Pi 3B 網路穩定化排錯、`tailscale serve` HTTPS + ACL、`systemd` 服務化與自癒 Demo、ARM 監控 API、壓測腳本 |
+| **成員 1（Linux 系統 & 網路）** | Pi 3B 網路穩定化排錯、`tailscale serve` HTTPS + ACL、Docker Compose 多容器部署（`nginx:alpine` + FastAPI 自癒 Demo）、ARM 監控 API、壓測腳本 |
 | **成員 2（後端 & 資料庫）** | FastAPI + WebSocket 雙遊戲 2 人房間引擎（血量/防禦/臉部貼圖轉發、恐龍 Seed 同步）、SQLite 排行榜 |
 | **成員 3（共用 AI 體感）** | `pose_tracker.js`（鏡頭切換、3 秒基準校準、7 動作判定邏輯與防誤觸調校、感應除錯 UI） |
 | **成員 4（Wii 3D 拳擊前端）** | Three.js 第一人稱拳擊場景與動畫、開局手繪對手臉部畫板與 3D 貼圖套用 |
@@ -167,7 +169,7 @@ tailscale serve --bg 8000
 - [x] 體感 7 動作初測完成，修正防禦（`GUARD`）邊界閃爍
 - [ ] 開通 Tailscale HTTPS Certificates 並驗證 `tailscale serve` 正式網址
 - [ ] 完成體感微調（`JUMP` 落地重設、`PUNCH` 收手重設門檻）
-- [ ] 5 人並行實作：雙人 3D 拳擊（含手繪臉）、雙人 3D 恐龍、SQLite 排行榜、`systemd` 自癒與壓測
+- [ ] 5 人並行實作：雙人 3D 拳擊（含手繪臉）、雙人 3D 恐龍、SQLite 排行榜、Docker Compose（Nginx + FastAPI）自癒與壓測
 
 ---
 
